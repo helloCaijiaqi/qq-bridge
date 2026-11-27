@@ -22,7 +22,7 @@ async function withBridge(run, config = {}) {
     // 沉睡前观察是另一条闸门（qq_mark_read 会因此 400）；这里要测的是水位，先关掉。
     wake: { preSleepWaitEnabled: false },
     proactive: { enabled: false },
-    sticker: { enabled: false }, // 表情库语境关闭（与水位测试无关，避免同步副作用）
+    // sticker 已随表情库退役删除（2026-11-28），无需再显式关闭。
     ...config
   } } });
   const st = h.getSocialV2State(KEY);

@@ -14,7 +14,6 @@ import * as wait from '../src/chat/v2-wait.js';
 import * as safeFetch from '../src/media/safe-fetch.js';
 import * as mediaNormalize from '../src/media/media-normalize.js';
 import * as forward from '../src/chat/forward.js';
-import * as sticker from '../src/chat/sticker-lib.js';
 import * as voiceLib from '../src/media/send-voice-lib.js';
 import * as mediaPlaceholder from '../src/media-placeholder.js';
 import * as stateAcl from '../src/ops/state-acl.mjs';
@@ -92,14 +91,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       });
     }
     const action = String(url).split('/').pop();
-    // fetch_custom_face_detail：同步收藏表情的 HTTP 兜底路径要拿到**数组**（WS 失败时用）。
-    if (action === 'fetch_custom_face_detail') {
-      return jsonResponse({
-        status: 'ok',
-        retcode: 0,
-        data: [{ emoji_id: 'http-fixture-sticker', resId: 'http-fixture-sticker', url: 'https://public.invalid/http-sticker', md5: 'AABBCCDDEEFF00112233445566778899', desc: 'HTTP 兜底表情' }]
-      });
-    }
+    // fetch_custom_face_detail 已随 sticker 退役（2026-11-28），不再提供 fixture。
     if (action === 'fetch_ptt_text') {
       return jsonResponse({ status: 'ok', retcode: 0, data: { text: 'fixture-transcript' } });
     }
@@ -154,7 +146,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
           ]
         };
       }
-      return { status: 'ok', retcode: 0, data: [{ emoji_id: 'fixture-sticker', url: 'https://public.invalid/sticker' }] };
+      return { status: 'ok', retcode: 0, data: [] };
     }
   }
   let source = fs.readFileSync(path.join(root, 'src/bridge.js'), 'utf8');
@@ -183,7 +175,6 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     sendToQQ, sendImageV2, handleIncoming, startConsoleServer, cfg, promptQueues,
     getSocialV2State, appendSocialV2Message, recordSentMessagesV2,
     buildWakeSnapshotV2, sendWakePromptV2, socialV2,
-    syncStickerLibrary,
     replayPendingWakeReasonsV2,
     setupSleepTimerV2,
     getInitialPrompt, setInitialPrompt, loadInitialPrompts, formatInitialPromptV2,
@@ -217,7 +208,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     clearTimeout, setInterval: () => ({ unref() {} }), clearInterval: () => {},
     NodeApiClient: class { constructor() { return api; } },
     SnowLumaWebSocketClient: FakeBot, text: (s) => s,
-    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...sticker,
+    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward,
     ...voiceLib, ...stateAcl, ...mediaPlaceholder,
     // P5：bridge 顶层 import 了动作回投处理器。审计在上文统一剥掉 import 语句，
     // 不注入就会在「配了 gateway 密钥」的用例里 ReferenceError（VM 里的未定义标识符）。

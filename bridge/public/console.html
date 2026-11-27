@@ -1780,6 +1780,7 @@ button:active:not(:disabled) {
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="getMessageDetail"> <span><b>chat_qq_get_message_detail</b><span class="meta">按 message_id 查看单条消息完整内容</span></span></label>
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="getForwardMsg"> <span><b>chat_qq_get_forward_msg</b><span class="meta">查看当前会话收到的合并转发消息内容</span></span></label>
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="getActiveMembers"> <span><b>chat_qq_get_active_members</b><span class="meta">查看最近活跃成员列表</span></span></label>
+        <label class="v2-tool-item"><input type="checkbox" data-v2-tool="getGroupMembers"> <span><b>chat_qq_get_group_members</b><span class="meta">查看群成员完整名单</span></span></label>
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="setWakeConfig"> <span><b>chat_qq_set_wake</b><span class="meta">设置唤醒/潜水条件：无限期、有限时间、@/名字/关键词/概率等</span></span></label>
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="markRead"> <span><b>chat_qq_mark_read</b><span class="meta">标记当前未读为已读（看过但决定不回复）</span></span></label>
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="sendVoice"> <span><b>chat_qq_send_voice / chat_qq_list_voices</b><span class="meta">发送语音条（只能发语音库里的音频；偶然而为的强表达）</span></span></label>
@@ -1829,8 +1830,6 @@ button:active:not(:disabled) {
         <label style="flex:1">推荐提问唤醒</label><input type="checkbox" id="v2RecQuestion" style="width:auto">
         <label style="flex:1">推荐拍一拍唤醒</label><input type="checkbox" id="v2RecPoke" style="width:auto">
       </div>
-      <label>唤醒推荐提示（给 AI 看的文字）</label>
-      <textarea id="v2WakeHint" rows="2" placeholder="例如：如果你在潜水，推荐 5~120 分钟、普通消息概率 0.05…"></textarea>
 
       </div></details>
 <details class="settings-group"><summary>唤醒硬限制</summary><div class="settings-content">
@@ -1844,8 +1843,7 @@ button:active:not(:disabled) {
       </div>
       <div class="row">
         <label style="flex:1">合并窗口（毫秒）</label><input type="number" id="v2BatchWindowMs" min="1000" step="500" style="width:100px">
-        <label style="flex:1">无行动兜底次数</label><input type="number" id="v2NoActionLimit" min="1" style="width:80px">
-        <label style="flex:1">唤醒收尾提醒次数</label><input type="number" id="v2MaxWakeConfigReminders" min="1" style="width:80px">
+        <span class="meta" style="flex:2">连发消息在此窗口内合并为一次唤醒；保存后对所有会话立即生效。</span>
       </div>
       <div class="row">
         <label style="flex:1">启用沉睡前强制等待</label><input type="checkbox" id="v2PreSleepWaitEnabled" style="width:auto">
@@ -1883,8 +1881,6 @@ button:active:not(:disabled) {
         <label style="flex:1">按字数基础间隔（毫秒）</label><input type="number" id="v2GapBaseMs" min="0" style="width:80px">
         <label style="flex:1">每字追加（毫秒）</label><input type="number" id="v2GapPerCharMs" min="0" style="width:80px">
       </div>
-      <label>发送推荐提示（给 AI 看的文字）</label>
-      <textarea id="v2SendHint" rows="2" placeholder="例如：普通闲聊建议一次 1~3 条，条间 1~3 秒…"></textarea>
 
       </div></details>
 <details class="settings-group"><summary>等待工具参数（chat_qq_wait）</summary><div class="settings-content">
@@ -1917,24 +1913,10 @@ button:active:not(:disabled) {
       </div>
 
       </div></details>
-<details class="settings-group"><summary>表情包参数（sticker：QQ 收藏表情只读镜像）</summary><div class="settings-content">
-      <div class="row">
-        <label style="flex:1">启用表情库语境</label><input type="checkbox" id="v2StickerEnabled" style="width:auto">
-        <label style="flex:1">同步缓存 TTL（秒）</label><input type="number" id="v2StickerSyncTtlSec" min="1" style="width:90px">
-        <label style="flex:1">列表最大返回数</label><input type="number" id="v2StickerMaxList" min="1" max="500" style="width:90px">
-      </div>
-      <div class="row">
-        <label style="flex:1">提示中列出常用表情数</label><input type="number" id="v2StickerPromptMax" min="1" max="30" style="width:90px">
-        <label style="flex:1">在 prompt/唤醒里附带表情摘要</label><input type="checkbox" id="v2StickerIncludePrompt" style="width:auto">
-        <span class="meta" style="flex:2">表情库只读（工具已退役）：AI 检索/发送媒体统一走 chat_media_search / chat_image_send。</span>
-      </div>
-
-      </div></details>
-<details class="settings-group"><summary>上下文参数（recent / unread / contextWindow）</summary><div class="settings-content">
+<details class="settings-group"><summary>上下文参数（recent / unread）</summary><div class="settings-content">
       <div class="row">
         <label style="flex:1">最近消息上限</label><input type="number" id="v2ContextRecentLimit" min="1" style="width:80px">
         <label style="flex:1">未读上限</label><input type="number" id="v2ContextUnreadLimit" min="1" style="width:80px">
-        <label style="flex:1">上下文窗口</label><input type="number" id="v2ContextWindow" min="1" style="width:80px">
       </div>
 
       </div></details>
@@ -2386,16 +2368,9 @@ async function loadV2Config() {
     document.getElementById('v2ProactiveIntervalMax').value = Math.round((pa.checkIntervalMaxMs || 5400000) / 60000);
     document.getElementById('v2ProactiveIdleThreshold').value = Math.round((pa.idleThresholdMs || 900000) / 60000);
     document.getElementById('v2ProactiveProbability').value = pa.probability ?? 0.3;
-    const stk = c.sticker || {};
-    document.getElementById('v2StickerEnabled').checked = stk.enabled !== false;
-    document.getElementById('v2StickerSyncTtlSec').value = Math.round((stk.syncTtlMs || 60000) / 1000);
-    document.getElementById('v2StickerMaxList').value = stk.maxListCount ?? 100;
-    document.getElementById('v2StickerPromptMax').value = stk.promptMaxStickers ?? 8;
-    document.getElementById('v2StickerIncludePrompt').checked = stk.includeInPrompt !== false;
     const ctx = c.context || {};
     document.getElementById('v2ContextRecentLimit').value = ctx.recentLimit ?? 100;
     document.getElementById('v2ContextUnreadLimit').value = ctx.unreadLimit ?? 30;
-    document.getElementById('v2ContextWindow').value = ctx.contextWindow ?? 20;
     const fb = c.feedback || {};
     document.getElementById('v2FeedbackMaxLength').value = fb.maxLength ?? 500;
     document.getElementById('v2FeedbackNotifyOwner').checked = fb.notifyOwnerOnError === true;
@@ -2423,14 +2398,11 @@ async function saveV2Config() {
       recommendedNameMention: document.getElementById('v2RecName').checked,
       recommendedQuestion: document.getElementById('v2RecQuestion').checked,
       recommendedPoke: document.getElementById('v2RecPoke').checked,
-      recommendedHint: document.getElementById('v2WakeHint').value,
       sleepMinMs: (Math.round(Number(document.getElementById('v2SleepMinMs').value) || 0)) * 1000,
       sleepMaxMs: (Math.round(Number(document.getElementById('v2SleepMaxMs').value) || 0)) * 1000,
       maxWakePerMinute: Math.round(Number(document.getElementById('v2MaxWakeMin').value) || 0),
       maxWakePerHour: Math.round(Number(document.getElementById('v2MaxWakeHour').value) || 0),
-      batchWindowMs: Math.round(Number(document.getElementById('v2BatchWindowMs').value) || 8000),
-      noActionLimit: Math.round(Number(document.getElementById('v2NoActionLimit').value) || 3),
-      maxWakeConfigReminders: Math.round(Number(document.getElementById('v2MaxWakeConfigReminders').value) || 2)
+      batchWindowMs: Math.round(Number(document.getElementById('v2BatchWindowMs').value) || 8000)
     },
     send: {
       burstEnabled: document.getElementById('v2BurstEnabled').checked,
@@ -2445,8 +2417,7 @@ async function saveV2Config() {
       maxMessageChars: Math.round(Number(document.getElementById('v2MaxMsgChars').value) || 500),
       maxGapMs: Math.round(Number(document.getElementById('v2MaxGapMs').value) || 10000),
       gapBaseMs: Math.round(Number(document.getElementById('v2GapBaseMs').value) || 800),
-      gapPerCharMs: Math.round(Number(document.getElementById('v2GapPerCharMs').value) || 20),
-      recommendedHint: document.getElementById('v2SendHint').value
+      gapPerCharMs: Math.round(Number(document.getElementById('v2GapPerCharMs').value) || 20)
     },
     wait: {
       defaultMs: Math.round(Number(document.getElementById('v2WaitDefaultMs').value) || 5000),
@@ -2462,17 +2433,9 @@ async function saveV2Config() {
       idleThresholdMs: Math.round(Number(document.getElementById('v2ProactiveIdleThreshold').value) || 15) * 60000,
       probability: Number(document.getElementById('v2ProactiveProbability').value) || 0
     },
-    sticker: {
-      enabled: document.getElementById('v2StickerEnabled').checked,
-      syncTtlMs: Math.max(1000, Math.round(Number(document.getElementById('v2StickerSyncTtlSec').value) || 60) * 1000),
-      maxListCount: Math.min(500, Math.max(1, Math.round(Number(document.getElementById('v2StickerMaxList').value) || 100))),
-      includeInPrompt: document.getElementById('v2StickerIncludePrompt').checked,
-      promptMaxStickers: Math.min(30, Math.max(1, Math.round(Number(document.getElementById('v2StickerPromptMax').value) || 8)))
-    },
     context: {
       recentLimit: Math.round(Number(document.getElementById('v2ContextRecentLimit').value) || 100),
-      unreadLimit: Math.round(Number(document.getElementById('v2ContextUnreadLimit').value) || 30),
-      contextWindow: Math.round(Number(document.getElementById('v2ContextWindow').value) || 20)
+      unreadLimit: Math.round(Number(document.getElementById('v2ContextUnreadLimit').value) || 30)
     },
     feedback: {
       maxLength: Math.round(Number(document.getElementById('v2FeedbackMaxLength').value) || 500),

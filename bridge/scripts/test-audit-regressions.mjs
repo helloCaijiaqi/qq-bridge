@@ -24,7 +24,6 @@ import http from 'node:http';
 import path from 'node:path';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { mdToPlain } from '../src/chat/md-to-plain.js';
-import { sanitizeStickerText } from '../src/chat/sticker-lib.js';
 
 const CONSOLE = { 'x-console-token': 'fixture-console-token' };
 let failures = 0;
@@ -194,13 +193,7 @@ await test('R11 mdToPlain 保留 * 列表与乘法式，且拒绝二次方退化
   assert.ok(elapsed < 500, `畸形 Markdown 不得卡住事件循环（实际 ${elapsed}ms）`);
 });
 
-// ── R13. 表情文本截断不切开代理对 ──────────────────────────────────────────
-await test('R13 sanitizeStickerText 截断不产生孤立代理', async () => {
-  const text = sanitizeStickerText('a'.repeat(199) + '😀', 200);
-  const last = text.charCodeAt(text.length - 1);
-  assert.ok(!(last >= 0xd800 && last <= 0xdbff), '结尾不能是孤立高代理');
-  assert.equal([...text].length <= 200, true);
-});
+// ── R13 已随 sticker 退役删除（sanitizeStickerText 不复存在）──────────────
 
 // ── R15. /api/send/* 失败路径：catch 里的 st/now 必须真的在作用域内 ──────────
 // 与 R2 同型（send-burst 当年整段踩过），但残留在这条 **MCP 旧发送工具真正走的** 端点上：

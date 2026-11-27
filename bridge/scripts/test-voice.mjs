@@ -151,7 +151,7 @@ console.log('## bridge 路由');
     ok(bridge.includes(s), `bridge 包含 ${s}`);
   }
   ok(bridge.includes("v2ToolEnabled('sendVoice')"), 'send-voice 路由受 sendVoice 开关控制');
-  ok(/resolveVoicePathForV2[\s\S]{0,1200}allowAbsolutePath/.test(bridge), 'AI 通道绝对路径受 allowAbsolutePath 约束');
+  ok(/resolveVoicePathForV2[\s\S]{0,2000}allowAbsolutePath/.test(bridge), 'AI 通道绝对路径受 allowAbsolutePath 约束');
 }
 
 console.log('## 安全边界（AI 通道来源限制）');

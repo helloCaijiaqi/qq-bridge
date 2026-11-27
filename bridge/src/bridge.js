@@ -29,15 +29,6 @@ import { discoverSnowLumaConnection, persistSnowLumaEndpoint, persistToken, prob
 import { hardenDir, manualDirCommand } from './ops/state-acl.mjs';
 import { loadGatewayConfig, migrateLegacyGatewaySection, GATEWAY_CONFIG_FILE } from './core/gateway-config.js';
 import { extractForwardIds, forwardIdFromData, sanitizeForwardId, formatForwardResponse } from './chat/forward.js';
-import {
-  loadStickerStore,
-  saveStickerStore,
-  mergeStickerLibrary,
-  formatStickerList,
-  buildStickerContext,
-  buildStickerStrategyHint,
-  buildMediaCognitionPayload
-} from './chat/sticker-lib.js';
 import { buildMediaPlaceholderContext, placeholderFor } from './media-placeholder.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -47,7 +38,6 @@ const SOCIAL_V2_FILE = path.join(STATE_DIR, 'social-v2.json');
 // 操作者为每个会话预写的「初始提示词」（见 main() 里的 initialPrompts）。
 // 单独一个文件：它属于操作者配置，不能随 social-v2.json 的会话状态一起被重置清掉。
 const INITIAL_PROMPTS_FILE = path.join(STATE_DIR, 'initial-prompts.json');
-const STICKER_FILE = path.join(STATE_DIR, 'stickers.json');
 const FEEDBACK_FILE = path.join(STATE_DIR, 'feedback.json');
 const TOOL_LOG_FILE = path.join(STATE_DIR, 'tool-calls.jsonl');
 const ACTIVITY_LOG = path.join(STATE_DIR, 'qq-activity.log');
@@ -402,6 +392,7 @@ function loadConfig() {
         getMyRecent: true,
         getMessageDetail: true,
         getActiveMembers: true,
+        getGroupMembers: true,
         setWakeConfig: true,
         markRead: true,
         getForwardMsg: true,
@@ -429,9 +420,7 @@ function loadConfig() {
         recommendedHint: '如果你要潜水，推荐先调用 chat_qq_wait(timeoutMs=300000) 完成一次沉睡前观察：5 分钟内没人说话就可以设置下一次唤醒并沉睡；若期间有人发新消息，先查看 newMessages，判断不需要你参与可直接沉睡，若参与了则下次想睡需再等观察窗口。潜水时长推荐 5~120 分钟，普通消息概率 0.05；@/名字/关键词/提问唤醒建议保持开启。需要等特定某人/某几人时，可额外设置 triggers.speakerIds。',
         batchWindowMs: 8000,
         maxWakePerMinute: 1,
-        maxWakePerHour: 12,
-        noActionLimit: 3,
-        maxWakeConfigReminders: 2
+        maxWakePerHour: 12
       },
       send: {
         burstEnabled: true,
@@ -456,14 +445,9 @@ function loadConfig() {
         defaultQuietMs: 8000,
         minQuietAfterNewMs: 10000   // 收到新消息后至少再等这么久（默认 10 秒），防止抢话
       },
-      sticker: {
-        enabled: true,             // 表情包体系总开关（现仅剩只读语境：prompt 摘要 + 认知同步）
-        syncTtlMs: 60000,          // QQ 收藏表情刷新缓存 TTL（毫秒）
-        maxListCount: 100,         // 控制台 /api/stickers 单次最大返回数
-        includeInPrompt: true,     // 是否在 chat_qq_get_prompt / 唤醒提示里附带表情摘要与策略
-        promptMaxStickers: 8,      // 提示里最多列出的常用表情数
-        // collect 限频配置已随 collect_sticker 工具退役删除；mediaFileRoots 字段
-        // 仍被 sendImageV2 的 MEDIA_FILE_ROOTS 白名单借用（勿删）。
+      media: {
+        // 图片发送白名单根目录（2026-11-28 自 sticker.mediaFileRoots 迁移）
+        fileRoots: [],
       },
       proactive: {
         enabled: true,
@@ -479,7 +463,6 @@ function loadConfig() {
       context: {
         recentLimit: 100,
         unreadLimit: 30,
-        contextWindow: 20,
         inlineWakeMessages: true,
         wakeMessageLimit: 12,
         wakeRecentLimit: 4,
@@ -516,6 +499,7 @@ function loadConfig() {
     getMyRecent: true,
     getMessageDetail: true,
     getActiveMembers: true,
+    getGroupMembers: true,
     setWakeConfig: true,
     markRead: true,
     getForwardMsg: true,
@@ -550,36 +534,14 @@ function loadConfig() {
     ...(cfg.socialV2?.voice ?? {})
   };
 
-  // socialV2.sticker.collect 也需要深度合并，避免旧配置缺失 collect 子项时丢默认值。
-  cfg.socialV2.sticker = {
-    enabled: true,
-    syncTtlMs: 60000,
-    maxListCount: 100,
-    includeInPrompt: true,
-    promptMaxStickers: 8,
-    collect: {
-      enabled: true,
-      maxPerMinute: 2,
-      maxPerHour: 10,
-      maxRemarkChars: 20,
-      ...((cfg.socialV2?.sticker?.collect) ?? {})
-    },
-    ...(cfg.socialV2?.sticker ?? {}),
-    collect: {
-      enabled: true,
-      maxPerMinute: 2,
-      maxPerHour: 10,
-      maxRemarkChars: 20,
-      ...((cfg.socialV2?.sticker?.collect) ?? {})
-    }
-  };
-
-  // socialV2.media：图片/表情的数量与体积上限。旧配置没有这一段，必须深度合并出默认值，
+  // socialV2.media：图片/表情的数量与体积上限 + 图片发送白名单根目录。
+  // 旧配置没有这一段，必须深度合并出默认值，
   // 否则 `{...defaults, ...file.socialV2}` 里缺失的 media 会取到 undefined（等于无上限判断）。
   cfg.socialV2.media = {
     maxBytes: 8 * 1024 * 1024,
     maxPixels: 64_000_000,
     maxCount: 5,
+    fileRoots: [],
     ...((cfg.socialV2?.media && typeof cfg.socialV2.media === 'object' && !Array.isArray(cfg.socialV2.media)) ? cfg.socialV2.media : {})
   };
 
@@ -1018,157 +980,11 @@ async function main() {
 
   const feedbackTimes = new Map();      // key -> [timestamp]：AI 反馈限频（内存态）
 
+  // sticker 表情包本地库与 memory 认知同步已退役（2026-11-28）：表情包认知
+  // 已迁移 memory-mcp 媒体资产层，bridge 不再同步/存储/推送表情包。
 
-  // ── 表情包体系（二代仿真）本地知识库 ────────────────────────────────────
-  // 库文件损坏/读不动时**不能当成空库继续**：下面任何一次 saveStickerStoreSafe 都会把
-  // 「空库」写回去，把 AI 学到的 localNote/tags/usage 永久清零。读失败就显式降级为
-  // 「只读不写」，并留下醒目日志（与表情包库的 stickerStoreWritable 同一套路）。
-  let stickerEntries = [];
-  let stickerStoreWritable = true;
-  try {
-    stickerEntries = loadStickerStore(STICKER_FILE);
-  } catch (error) {
-    stickerStoreWritable = false;
-    log(`⚠️ 表情库读取失败，已降级为「只读不写」（不会覆盖原文件）：${error?.message ?? error}`);
-  }
-  let stickerSyncedAt = 0; // 上次从 SnowLuma 拉取收藏表情的时间戳（毫秒）
-  migrateStickersToMemory(); // 多媒体记忆层存量迁移（fire-and-forget）
-
-  function stickerEnabled() {
-    return cfg.socialV2?.sticker?.enabled !== false;
-  }
-
-  function saveStickerStoreSafe() {
-    if (!stickerStoreWritable) return; // 读失败时绝不回写，避免把「损坏」当成「空库」落盘
-    try { saveStickerStore(STICKER_FILE, stickerEntries); } catch (error) { log('保存表情库失败:', error?.message ?? error); }
-  }
-
-  // ---- 多媒体记忆层认知同步（2026-11-24，单向 bridge → memory-mcp）----
-  // 本地库变更（note/remark/collect/merge 四事件）推送到 memory-mcp media_asset
-  // （/api/media/sync-cognition，upsert 覆盖式更新 desc/tags）。同步是旁路：失败只记
-  // 日志，绝不打断表情发送/收藏主链路；memory-mcp 未启动时静默，靠增量事件追平。
-  const MEDIA_MCP_URL = cfg.socialV2?.sticker?.memoryMcp?.url ?? 'http://127.0.0.1:7181';
-  const MEDIA_MCP_TOKEN_FILE = cfg.socialV2?.sticker?.memoryMcp?.tokenFile ?? 'c:/memory-mcp/state/http-token';
-  let mediaMcpToken = '';
-  let mediaMcpTokenAt = 0;
-  const mediaSyncRecent = new Map(); // id -> ts：60s 内同 id 不重推（merge 全量推送去重）
-  function getMediaMcpToken() {
-    if (mediaMcpToken && Date.now() - mediaMcpTokenAt < 3600000) return mediaMcpToken;
-    try {
-      mediaMcpToken = fs.readFileSync(MEDIA_MCP_TOKEN_FILE, 'utf8').trim();
-      mediaMcpTokenAt = Date.now();
-    } catch { /* memory-mcp 还没生成过令牌 */ }
-    return mediaMcpToken;
-  }
-  function pushMediaCognition(entry, why) {
-    if (!entry) return;
-    const payload = buildMediaCognitionPayload(entry, 'qq');
-    if (!payload) return;
-    const last = mediaSyncRecent.get(payload.id) ?? 0;
-    if (Date.now() - last < 60000) return;
-    mediaSyncRecent.set(payload.id, Date.now());
-    const token = getMediaMcpToken();
-    if (!token) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
-    fetch(`${MEDIA_MCP_URL}/api/media/sync-cognition`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-mcp-token': token },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    }).then((res) => {
-      clearTimeout(timer);
-      if (!res.ok) log(`[media-sync] ${why} 推送失败 HTTP ${res.status}`);
-    }).catch(() => clearTimeout(timer)); // memory-mcp 未启动等：静默（旁路）
-  }
-  /** 存量迁移：启动时本地库全量推送（upsert 幂等；串行小间隔防压垮 memory-mcp）。 */
-  function migrateStickersToMemory() {
-    if (!stickerEnabled() || !Array.isArray(stickerEntries) || !stickerEntries.length) return;
-    const batch = stickerEntries.filter((e) => e?.resId || e?.id);
-    let i = 0;
-    const step = () => {
-      if (i >= batch.length) {
-        if (batch.length) log(`[media-sync] 存量迁移完成：${batch.length} 条表情认知已推送 memory-mcp`);
-        return;
-      }
-      pushMediaCognition(batch[i++], 'migrate');
-      setTimeout(step, 50);
-    };
-    setTimeout(step, 5000); // 等 memory-mcp / 网关就绪
-  }
-
-  // 从 SnowLuma OneBot 拉取 QQ 账号收藏表情（fetch_custom_face_detail），并合并进本地库。
-  // ── 读接口的 HTTP 兜底：WS 挂了不等于网关挂了 ──────────────────────────────
-  //
-  // 为什么要有：`fetch_custom_face_detail` 原来只走 SnowLuma 的 WS action，于是
-  // 「WS 正在重连」这段时间里表情库同步必然失败。日志实测 33 次同步里 16 次失败（≈48%），
-  // 全是 `SnowLuma WebSocket closed before opening`；表现就是操作者说的
-  // 「有时读群友的表情包会失败」——库里没有新收藏 ⇒ chat_qq_get_sticker_image 直接报「找不到表情」。
-  //
-  // 而**同一个网关的 HTTP 口一直是可用的**（onebotSend 发消息、fetch_ptt_text 转写都直接用它）。
-  // 读接口没有理由单点依赖 WS。这里只在 WS 失败时兜底，不改变正常路径的延迟。
-  async function onebotHttpAction(action, params = {}, { timeoutMs = 15000 } = {}) {
-    const httpUrl = String(cfg.snowluma?.httpUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '');
-    const res = await fetch(`${httpUrl}/${action}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(cfg.snowluma?.accessToken ? { authorization: `Bearer ${cfg.snowluma.accessToken}` } : {})
-      },
-      body: JSON.stringify(params ?? {}),
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok || body.status !== 'ok' || body.retcode !== 0) {
-      const hint = res.status === 426 ? '（HTTP 426：snowluma.httpUrl 可能指向了 WebSocket 端口）' : '';
-      throw new Error(`OneBot HTTP ${action} 失败: ${body.wording || body.retcode || res.status}${hint}`);
-    }
-    return body;
-  }
-
-  // force=true 时忽略 TTL 强制刷新；失败时返回 null（调用方决定是否使用缓存）。
-  async function syncStickerLibrary(force = false) {
-    if (cfg.socialV2?.sticker?.enabled === false) return null;
-    const rawTtl = Number(cfg.socialV2?.sticker?.syncTtlMs);
-    const ttl = Number.isFinite(rawTtl) ? Math.max(0, rawTtl) : 60000;
-    const now = Date.now();
-    if (!force && stickerSyncedAt && now - stickerSyncedAt < ttl) {
-      return { entries: stickerEntries, syncedAt: stickerSyncedAt, fromCache: true };
-    }
-    try {
-      const count = Math.min(500, Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 100));
-      let response;
-      let via = 'ws';
-      try {
-        response = await bot.request('fetch_custom_face_detail', { count });
-        if (!response || response.status !== 'ok' || response.retcode !== 0) {
-          throw new Error(`fetch_custom_face_detail 失败: ${response?.wording || response?.retcode || 'unknown'}`);
-        }
-      } catch (wsError) {
-        // WS 失败 ⇒ 立刻用 HTTP 再问一次同一个 action（语义相同，token 可能不同但同一账号）。
-        log(`[sticker] WS 同步不可用（${wsError?.message ?? wsError}），改走 OneBot HTTP 兜底`);
-        response = await onebotHttpAction('fetch_custom_face_detail', { count });
-        via = 'http';
-      }
-      // 只有拿到合法数组才允许合并；data 缺失/异常时不能拿空数组清空本地 QQ 表情库。
-      if (!Array.isArray(response.data)) {
-        throw new Error('fetch_custom_face_detail 返回 data 不是数组，已放弃同步');
-      }
-      const fetched = response.data;
-      stickerEntries = mergeStickerLibrary(stickerEntries, fetched, { complete: fetched.length < count });
-      stickerSyncedAt = Date.now();
-      saveStickerStoreSafe();
-      for (const e of stickerEntries) pushMediaCognition(e, 'merge');
-      log(`[sticker] 已同步 QQ 收藏表情 ${fetched.length} 个（本地库 ${stickerEntries.length} 条，via ${via}）`);
-      return { entries: stickerEntries, syncedAt: stickerSyncedAt, fromCache: false, via };
-    } catch (error) {
-      log(`[sticker] 同步收藏表情失败: ${error?.message ?? error}`);
-      return null;
-    }
-  }
-
-  // listStickersForV2 / getStickerImageData 已随 list_stickers/get_sticker_image
-  // 工具退役物理删除（2026-11-24）：模型检索表情改走 memory-mcp 媒体资产层。
+  // sticker 同步链路与表情包本地库已随 sticker 功能退役物理删除（2026-11-28）：
+  // 表情包认知已迁移 memory-mcp 媒体资产层，模型检索表情走 memory，不再同步/注入。
 
   // ── 语音发送（把准备好的音频当 QQ 语音条发出） ──────────────────────────────
   //
@@ -1587,8 +1403,9 @@ async function main() {
   //（safeFetchBuffer 防护下载）/ base64（直接内容）。段协议发送链：同链保序
   //（与文字共用 chainOf）、拟人延迟、发送守卫、大小上限。
   // caption 以 text 段跟在图片后（同气泡配文，真人发图习惯）。
-  const MEDIA_FILE_ROOTS = (Array.isArray(cfg.socialV2?.sticker?.mediaFileRoots) && cfg.socialV2.sticker.mediaFileRoots.length)
-    ? cfg.socialV2.sticker.mediaFileRoots.map((p) => path.resolve(String(p)))
+  // 发送白名单根目录（2026-11-28 sticker 退役迁移）：socialV2.media.fileRoots。
+  const MEDIA_FILE_ROOTS = (Array.isArray(cfg.socialV2?.media?.fileRoots) && cfg.socialV2.media.fileRoots.length)
+    ? cfg.socialV2.media.fileRoots.map((p) => path.resolve(String(p)))
     : [path.resolve('c:/memory-mcp/state/data/media')];   // 2026-11-26 对齐 memory-mcp mediaDir 迁移后的新布局
   async function sendImageV2(key, payload = {}) {
     const assertSendAllowed = captureSendGuard(key);
@@ -1660,8 +1477,7 @@ async function main() {
     return { messageId: data?.message_id ?? null };
   }
   // applyStickerNoteV2 / setStickerRemarkV2 / collectStickerV2 已随 sticker_note/
-  // set_sticker_remark/collect_sticker 工具物理删除（2026-11-24）：表情库只读化，
-  // 本地认知仅由 OneBot 收藏同步（syncStickerLibrary→mergeStickerLibrary）维护。
+  // set_sticker_remark/collect_sticker 工具物理删除（2026-11-24）；sticker 库 2026-11-28 全量退役。
 
   if (!cfg.allow.private.length && !cfg.allow.groups.length && cfg.allowAllWhenEmpty) {
     log('⚠️  白名单为空且 allowAllWhenEmpty=true：将转发所有私聊/群聊消息给 agent');
@@ -2548,11 +2364,6 @@ async function main() {
           sendJson({ ok: false, error: '该接口仅控制台可用' }, 403);
           return;
         }
-        // 表情库管理接口只允许控制台（带 agent token 的 v2 工具一律拒绝，防止越权改库）
-        if (req.headers['x-agent-token'] && (url.pathname === '/api/stickers' || url.pathname.startsWith('/api/stickers/'))) {
-          sendJson({ ok: false, error: '该接口仅控制台可用' }, 403);
-          return;
-        }
         // agent token 默认拒绝：MCP 的 v2 工具同时携带 x-console-token 与 x-agent-token，
         // 因此仅靠控制台令牌挡不住 AI。这里改成白名单：只有 AI 真正需要的面放行，
         // 其余（人格/提示词/思考强度/白名单/重启…）一律 403——避免以后新增管理端点时忘记拉黑。
@@ -2564,17 +2375,6 @@ async function main() {
             || url.pathname === '/api/authorize/read';
           if (!agentAllowed) {
             sendJson({ ok: false, error: '该接口仅控制台可用' }, 403);
-            return;
-          }
-        }
-        // 只读降级：表情库在启动时加载失败时，写接口必须**明确失败**。
-        // 旧行为是 save 函数里只打一行日志就 return，而接口照样回 {ok:true}：
-        // 控制台显示"✅ 已保存"，实际只改在内存里，重启后全部消失。
-        if (req.method !== 'GET') {
-          // note/remark/collect 写接口已随 sticker 工具族退役删除，只读降级只剩 sync 一条。
-          const readonlyStore = (!stickerStoreWritable && url.pathname === '/api/stickers/sync') ? '表情库' : '';
-          if (readonlyStore) {
-            sendJson({ ok: false, error: `${readonlyStore}处于只读降级状态（启动时加载失败，未覆盖原文件），本次修改不会落盘；请修复 state/ 下的对应文件后重启桥接` }, 503);
             return;
           }
         }
@@ -2777,7 +2577,7 @@ async function main() {
           const current = fileV2 ?? ((cfg.socialV2 && typeof cfg.socialV2 === 'object') ? cfg.socialV2 : {});
           const merged = { ...current, ...body };
           // 子对象必须是非 null 对象；null/数组/基本类型会覆盖默认值导致工具开关被绕过，这里直接保留当前值。
-          for (const sub of ['tools', 'wake', 'send', 'wait', 'proactive', 'sticker', 'feedback', 'context']) {
+          for (const sub of ['tools', 'wake', 'send', 'wait', 'proactive', 'feedback', 'context']) {
             if (body[sub] !== undefined && (body[sub] === null || typeof body[sub] !== 'object' || Array.isArray(body[sub]))) {
               merged[sub] = current[sub] ?? {};
             }
@@ -2787,7 +2587,7 @@ async function main() {
             merged.autoReplyCheckMs = Number.isFinite(n) ? Math.max(1000, Math.round(n)) : (current.autoReplyCheckMs ?? 30000);
           }
           // tools：只接受布尔开关
-          const toolFlags = ['getPrompt', 'getUnread', 'getRecent', 'socialState', 'sendGroup', 'sendPrivate', 'reply', 'sendBurst', 'sendMessage', 'waitMessages', 'feedback', 'getMyRecent', 'getMessageDetail', 'getActiveMembers', 'setWakeConfig', 'markRead', 'getForwardMsg', 'sendPoke', 'sendVoice'];
+          const toolFlags = ['getPrompt', 'getUnread', 'getRecent', 'socialState', 'sendGroup', 'sendPrivate', 'reply', 'getGroupMembers', 'sendBurst', 'sendMessage', 'waitMessages', 'feedback', 'getMyRecent', 'getMessageDetail', 'getActiveMembers', 'setWakeConfig', 'markRead', 'getForwardMsg', 'sendPoke', 'sendVoice'];
           if (body.tools && typeof body.tools === 'object') {
             merged.tools = { ...(current.tools ?? {}), ...body.tools };
             for (const k of toolFlags) {
@@ -2797,7 +2597,7 @@ async function main() {
           // wake：数值与字符串数组归一化
           if (body.wake && typeof body.wake === 'object') {
             merged.wake = { ...(current.wake ?? {}), ...body.wake };
-            for (const k of ['sleepMinMs', 'sleepMaxMs', 'recommendedSleepMinMs', 'recommendedSleepMaxMs', 'recommendedProbability', 'batchWindowMs', 'maxWakePerMinute', 'maxWakePerHour', 'noActionLimit', 'maxWakeConfigReminders', 'preSleepWaitMs']) {
+            for (const k of ['sleepMinMs', 'sleepMaxMs', 'recommendedSleepMinMs', 'recommendedSleepMaxMs', 'recommendedProbability', 'batchWindowMs', 'maxWakePerMinute', 'maxWakePerHour', 'preSleepWaitMs']) {
               if (merged.wake[k] !== undefined) {
                 const n = Number(merged.wake[k]);
                 merged.wake[k] = Number.isFinite(n) ? n : current.wake?.[k] ?? 0;
@@ -2854,30 +2654,6 @@ async function main() {
             if (merged.proactive.enabled !== undefined) merged.proactive.enabled = merged.proactive.enabled === true;
             if (merged.proactive.probability !== undefined) merged.proactive.probability = Math.min(1, Math.max(0, Number(merged.proactive.probability) || 0));
           }
-          // sticker：表情包体系参数归一化
-          if (body.sticker && typeof body.sticker === 'object') {
-            merged.sticker = { ...(current.sticker ?? {}), ...body.sticker };
-            if (merged.sticker.enabled !== undefined) merged.sticker.enabled = merged.sticker.enabled === true;
-            for (const k of ['syncTtlMs', 'maxListCount', 'promptMaxStickers']) {
-              if (merged.sticker[k] !== undefined) {
-                const n = Number(merged.sticker[k]);
-                merged.sticker[k] = Number.isFinite(n) ? Math.max(0, Math.round(n)) : current.sticker?.[k] ?? 0;
-              }
-            }
-            if (merged.sticker.maxListCount !== undefined) merged.sticker.maxListCount = Math.min(500, Math.max(1, merged.sticker.maxListCount));
-            if (merged.sticker.promptMaxStickers !== undefined) merged.sticker.promptMaxStickers = Math.min(30, Math.max(1, merged.sticker.promptMaxStickers));
-            if (merged.sticker.includeInPrompt !== undefined) merged.sticker.includeInPrompt = merged.sticker.includeInPrompt === true;
-            if (body.sticker.collect && typeof body.sticker.collect === 'object') {
-              merged.sticker.collect = { ...(current.sticker?.collect ?? {}), ...body.sticker.collect };
-              if (merged.sticker.collect.enabled !== undefined) merged.sticker.collect.enabled = merged.sticker.collect.enabled === true;
-              for (const k of ['maxPerMinute', 'maxPerHour', 'maxRemarkChars']) {
-                if (merged.sticker.collect[k] !== undefined) {
-                  const n = Number(merged.sticker.collect[k]);
-                  merged.sticker.collect[k] = Number.isFinite(n) ? Math.max(0, Math.round(n)) : current.sticker?.collect?.[k] ?? 0;
-                }
-              }
-            }
-          }
           // feedback：数值/布尔归一化
           if (body.feedback && typeof body.feedback === 'object') {
             merged.feedback = { ...(current.feedback ?? {}), ...body.feedback };
@@ -2890,7 +2666,7 @@ async function main() {
           // context：数值归一化
           if (body.context && typeof body.context === 'object') {
             merged.context = { ...(current.context ?? {}), ...body.context };
-            for (const k of ['recentLimit', 'unreadLimit', 'contextWindow']) {
+            for (const k of ['recentLimit', 'unreadLimit']) {
               if (merged.context[k] !== undefined) {
                 const n = Number(merged.context[k]);
                 merged.context[k] = Number.isFinite(n) ? Math.max(1, Math.round(n)) : current.context?.[k] ?? 20;
@@ -2919,6 +2695,25 @@ async function main() {
           const wakeDefaultChanged = body.wake && typeof body.wake === 'object' &&
             WAKE_DEFAULT_KEYS.some((k) => Object.prototype.hasOwnProperty.call(body.wake, k));
           if (wakeDefaultChanged) refreshAllDefaultWakeConfigsV2();
+          // batchWindowMs 是基础设施参数（合并窗口），不属于 AI 意图：confirmedBy
+          // 一票否决会让它「改了不生效」（AI set_wake_config 过的会话永不跟随）。
+          // 面板保存时对所有会话补写该字段（仅此一个，不动 mode/triggers/sleepUntil）。
+          if (body.wake && typeof body.wake === 'object'
+            && Object.prototype.hasOwnProperty.call(body.wake, 'batchWindowMs')) {
+            const newBatch = Math.max(1000, Math.round(Number(body.wake.batchWindowMs) || 8000));
+            let n = 0;
+            for (const [skey, st] of socialV2.conversations) {
+              if (st.wakeConfig && st.wakeConfig.batchWindowMs !== newBatch) {
+                st.wakeConfig.batchWindowMs = newBatch;
+                mirrorSessionStateV2(skey, { action: 'set_wake_config', wakeConfig: st.wakeConfig, confirmedBy: st.wakeConfig.confirmedBy ?? 'default', source: 'system' });
+                n += 1;
+              }
+            }
+            if (n > 0) {
+              saveSocialV2State();
+              log(`控制台：batchWindowMs=${newBatch} 已同步到 ${n} 个会话`);
+            }
+          }
           log('控制台：二代仿真配置已更新');
           sendJson({ ok: true, config: cfg.socialV2 });
           return;
@@ -2993,10 +2788,6 @@ async function main() {
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2ToolEnabled('getPrompt')) { sendJson({ ok: false, error: '工具未启用：chat_qq_get_prompt' }, 403); return; }
           const st = getSocialV2State(key);
-          // 让 prompt 里的表情摘要尽量新鲜：按 TTL 同步一次 QQ 收藏表情（失败不阻塞）。
-          if (cfg.socialV2?.sticker?.enabled !== false) {
-            try { await syncStickerLibrary(false); } catch {}
-          }
           // 主名由网关按 chat_<platform>_<action> 生成（平台 qq + 清单里的 type），即 chat_qq_*。
           // qq_*（旧工具名）与 chat_*（P3 的中间形态）都只是兼容别名；这里展示给模型的必须是
           // 主名，否则诱导模型用旧名，别名下线后全体失效。
@@ -3049,12 +2840,6 @@ async function main() {
             currentWakeConfig: st.wakeConfig,
             wakeSafety: computeWakeSafetyV2(st.wakeConfig),
             participation: formatParticipationV2(st),
-            stickers: {
-              enabled: cfg.socialV2?.sticker?.enabled !== false,
-              total: stickerEntries.length,
-              context: cfg.socialV2?.sticker?.includeInPrompt !== false ? buildStickerContext(stickerEntries, cfg.socialV2?.sticker?.promptMaxStickers ?? 8) : '',
-              strategy: cfg.socialV2?.sticker?.includeInPrompt !== false ? buildStickerStrategyHint() : ''
-            },
             // 语音库摘要：让 AI 一开始就知道有哪些语音可发（真发之前用 chat_qq_list_voices 看详情）。
             voices: cfg.socialV2?.voice?.enabled === false ? { enabled: false } : {
               enabled: true,
@@ -4035,7 +3820,7 @@ async function main() {
           return;
         }
         // collect-sticker 端点已随 sticker 工具族物理删除（2026-11-24）：
-        // AI 收藏入库能力退役，表情库仅由 OneBot 收藏同步（syncStickerLibrary）只读维护。
+        // AI 收藏入库能力退役；表情库已于 2026-11-28 全量退役（认知走 memory）。
         // 语音库列表。两条通道共用：
         //   - 带 agent token（AI 的 chat_qq_list_voices）→ 必须带 key，校验会话白名单/工具开关；
         //   - 不带 agent token（控制台调试面板 / CLI）→ 只需控制台令牌，不需要 key。
@@ -4085,34 +3870,8 @@ async function main() {
           return;
         }
 
-        // sticker-list 的 agent 通道（GET/POST /api/socialV2/sticker-list）已随
-        // list_stickers 工具退役物理删除（2026-11-24）；控制台只读视图走 /api/stickers。
-        // 管理端表情库接口（控制台）
-        if (req.method === 'GET' && url.pathname === '/api/stickers') {
-          const query = String(url.searchParams.get('query') ?? '').trim();
-          const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 100);
-          const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 48, maxCount)));
-          // GET 不再触发强制同步（写副作用不能挂在读接口上）：请用 POST /api/stickers/sync。
-          try {
-            const synced = await syncStickerLibrary(false);
-            const list = formatStickerList(synced?.entries ?? stickerEntries, query, count);
-            sendJson({ ok: true, ...list, syncedAt: synced?.syncedAt ?? stickerSyncedAt, fromCache: synced?.fromCache ?? false, writable: stickerStoreWritable });
-          } catch (error) {
-            sendJson({ ok: false, error: `获取表情失败：${error?.message ?? error}` }, 500);
-          }
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/stickers/sync') {
-          try {
-            const synced = await syncStickerLibrary(true);
-            sendJson({ ok: true, total: synced?.entries?.length ?? stickerEntries.length, syncedAt: synced?.syncedAt ?? stickerSyncedAt });
-          } catch (error) {
-            sendJson({ ok: false, error: `同步表情失败：${error?.message ?? error}` }, 500);
-          }
-          return;
-        }
-        // /api/stickers/note 与 /api/stickers/remark 控制台写通道已随 sticker_note/
-        // set_sticker_remark 工具退役物理删除（2026-11-24）：表情库只读化。
+        // /api/stickers 只读视图与 sync 端点已随 sticker 功能退役物理删除（2026-11-28）：
+        // 表情包认知走 memory-mcp 媒体资产层。
         if (req.method === 'POST' && url.pathname === '/api/socialV2/wait') {
           const body = await readBody();
           const key = String(body.key ?? '').trim();
@@ -5888,7 +5647,6 @@ async function main() {
         bootstrapSent: false,
         wakeTimes: [],
         sendTimes: [],
-        stickerCollectTimes: [],
         pendingWakeTimer: null,
         sleepTimer: null,
         replyCheckTimer: null,
@@ -5962,7 +5720,6 @@ async function main() {
             bootstrapSent: !!val.bootstrapSent,
             wakeTimes: Array.isArray(val.wakeTimes) ? val.wakeTimes : [],
             sendTimes: Array.isArray(val.sendTimes) ? val.sendTimes : [],
-            stickerCollectTimes: Array.isArray(val.stickerCollectTimes) ? val.stickerCollectTimes : [],
             pendingWakeTimer: null,
             sleepTimer: null,
             replyCheckTimer: null,
@@ -6044,7 +5801,6 @@ async function main() {
           bootstrapSent: st.bootstrapSent,
           wakeTimes: st.wakeTimes.slice(-200),
           sendTimes: st.sendTimes.slice(-500),
-          stickerCollectTimes: Array.isArray(st.stickerCollectTimes) ? st.stickerCollectTimes.slice(-500) : [],
           lastIncomingAt: st.lastIncomingAt || 0,
           preSleepWaitSatisfiedAt: st.preSleepWaitSatisfiedAt || 0,
           preSleepWaitObservedAt: st.preSleepWaitObservedAt || 0,
@@ -8144,10 +7900,6 @@ async function main() {
     log(`SnowLuma 首次连接未成功（将在后台自动重连并尝试自愈 WS token）: ${error?.message ?? error}`);
   });
   log('桥接已启动。按 Ctrl+C 退出。');
-  // 预热表情库：启动时同步一次 QQ 收藏表情，失败不阻塞（AI 首次调用工具时还会再试）。
-  if (cfg.socialV2?.sticker?.enabled !== false) {
-    syncStickerLibrary(true).catch((error) => log('启动预热表情库失败:', error?.message ?? error));
-  }
   startSnowlumaWatch();
   startConsoleServer();
 

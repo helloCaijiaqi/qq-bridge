@@ -311,6 +311,20 @@ SnowLuma 同一个账号的 **HTTP token（默认 3000 端口）与 WebSocket to
 - agent 的 Markdown 回复会转成纯文本（链接保留 `文字 (url)` 形式）
 - `@snowluma/sdk` 的 npm 发布版存在 ESM 扩展名 bug，本仓库通过 postinstall 补丁修复（见 `scripts/patch-snowluma-sdk.mjs`）
 
+## sticker 表情包退役（2026-11-28）
+
+表情包认知已迁移 memory-mcp 媒体资产层，sticker 只读镜像功能**全量退役**：
+
+- **已删除**：`socialV2.sticker` 配置块（含 collect 残留）、定时同步与启动预热、prompt 表情摘要注入、
+  `GET /api/stickers` 与 `POST /api/stickers/sync`、面板「表情包参数」组、`src/chat/sticker-lib.js`、
+  memory-mcp 认知推送链路、死参数 `wake.noActionLimit` / `wake.maxWakeConfigReminders` / `context.contextWindow`
+- **配置迁移**：图片发送白名单改用 `socialV2.media.fileRoots`（原 `sticker.mediaFileRoots`）
+- **batchWindowMs 语义修正**：面板保存合并窗口后会对**所有会话**补写该字段（此前被
+  `confirmedBy` 一票否决，AI 定制过唤醒的会话永不跟随、重启还原旧值）；它不属于 AI 意图参数
+- **数据文件**：`state/stickers.json` 不再被代码读写，确认 memory-mcp 已有认知后可手动删除
+- **工具开关**：面板补齐 `getGroupMembers`（`chat_qq_get_group_members` 群成员名单）开关
+- 防复活断言见 `scripts/test-stickers.mjs`（51 项，任何 sticker 链路回潮会在测试里失败）
+
 ## 合规提醒
 
 SnowLuma 是独立第三方项目，与腾讯/QQ 无隶属关系，仅供学习与技术研究；使用前请阅读其 EULA 与《QQ 用户协议》。
