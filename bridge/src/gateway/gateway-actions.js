@@ -172,7 +172,7 @@ export function createGatewayActionsHandler({
       if (text.length > MAX_TEXT) {
         return { ok: false, error: { code: 'E_SCHEMA', message: `payload.text exceeds ${MAX_TEXT} characters` } };
       }
-      const result = await sendText({ key, text, conversationId, kind });
+      const result = await sendText({ key, text, conversationId, kind, payload });
       if (result && result.ok === false) return result;
       return { ok: true, messageId: result?.messageId };
     },

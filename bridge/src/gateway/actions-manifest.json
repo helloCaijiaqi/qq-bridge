@@ -13,7 +13,7 @@
   "actions": [
     {
       "type": "send_text",
-      "summary": "发送纯文本（回合文本自动投递走这里）",
+      "summary": "发送纯文本（回合文本自动投递走这里；key=跨会话目标，在白名单会话内被要求给别的会话发消息时用）",
       "kind": "write",
       "wired": true,
       "payloadSchema": {
@@ -26,6 +26,12 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4000
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "跨会话目标（group:群号 / private:QQ号），不传=当前会话；目标必须在会话白名单内——先用 list_groups/list_friends 把群名/昵称解析成 key 再传"
           }
         }
       }
@@ -78,7 +84,7 @@
     },
     {
       "type": "send_message",
-      "summary": "分句发送消息（支持 gapMode/gapMs/atUserId，主发送通道）",
+      "summary": "分句发送消息（支持 gapMode/gapMs/atUserId，主发送通道；key=跨会话目标，配合 list_groups/list_friends 解析）",
       "kind": "write",
       "configFlag": "sendMessage",
       "legacyTool": "qq_send_message",
@@ -131,21 +137,21 @@
           "key": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "跨会话目标（group:群号 / private:QQ号），不传=当前会话；目标必须在会话白名单内——先用 list_groups/list_friends 把群名/昵称解析成 key 再传"
           }
         }
       }
     },
     {
       "type": "send_burst",
-      "summary": "群内连发（连发器状态机）",
+      "summary": "群内连发（连发器状态机；key=跨会话目标 group:群号 / private:QQ号，不传=当前会话）",
       "kind": "write",
       "configFlag": "sendBurst",
       "legacyTool": "qq_send_burst",
       "payloadSchema": {
         "type": "object",
         "required": [
-          "groupId",
           "messages"
         ],
         "properties": {
@@ -153,7 +159,8 @@
             "type": [
               "string",
               "number"
-            ]
+            ],
+            "description": "已废弃：仅向后兼容保留；目标会话由 key 决定"
           },
           "messages": {
             "type": [
@@ -164,6 +171,12 @@
               "type": "string"
             },
             "maxItems": 20
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "跨会话目标（group:群号 / private:QQ号），不传=当前会话；目标必须在会话白名单内——先用 list_groups/list_friends 把群名/昵称解析成 key 再传"
           }
         }
       }
@@ -522,10 +535,21 @@
     },
     {
       "type": "list_groups",
-      "summary": "列出已接入群（含白名单过滤）",
+      "summary": "列出已接入群（群号/群名/白名单标记）——跨会话发送前用它解析「群名→key」",
       "kind": "read",
-      "wired": false,
+      "configFlag": "listGroups",
       "legacyTool": "qq_list_groups",
+      "payloadSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "type": "list_friends",
+      "summary": "列出好友（QQ号/昵称/备注/白名单标记）——跨会话发送前用它解析「昵称→key」（配合记忆画像的别名检索）",
+      "kind": "read",
+      "configFlag": "listFriends",
+      "legacyTool": "qq_list_friends",
       "payloadSchema": {
         "type": "object",
         "properties": {}

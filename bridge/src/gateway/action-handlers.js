@@ -184,6 +184,20 @@ const ROUTES = Object.freeze({
 
   // ── 语音 ─────────────────────────────────────────────────────────────────
   list_voices: { method: 'GET', path: '/api/socialV2/voices' },
+
+  // ── 跨会话目标解析（2026-11-29 跨会话主动发送配套）──────────────────────
+  // AI 被要求「给某群/某人发消息」时先查列表拿 key，再用 send_message 的
+  // payload.key 跨会话投递（发送侧 isSessionAllowed 复核白名单）。
+  list_groups: {
+    method: 'POST',
+    path: '/api/socialV2/list-groups',
+    body: () => ({}),
+  },
+  list_friends: {
+    method: 'POST',
+    path: '/api/socialV2/list-friends',
+    body: () => ({}),
+  },
 });
 
 /**

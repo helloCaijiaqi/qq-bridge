@@ -86,12 +86,15 @@ test('manifest：enabled 现算（已实现为 true，未实现为 false）', as
     assert.equal(res.status, 200);
     const byType = new Map(res.body.actions.map((entry) => [entry.type, entry]));
     for (const type of ['send_message', 'send_text', 'reply', 'mark_read', 'poke',
-      'get_unread', 'get_prompt', 'social_state', 'set_wake']) {
+      'get_unread', 'get_prompt', 'social_state', 'set_wake',
+      'list_groups', 'list_friends']) {
       assert.equal(byType.get(type)?.enabled, true, `${type} 必须可用`);
     }
     // send_sticker 等 sticker 工具族已物理删除（2026-11-24）：清单中不应再有条目
     assert.equal(byType.get('send_sticker'), undefined, 'send_sticker 已从清单物理删除');
-    for (const type of ['get_history', 'list_groups']) {
+    // list_groups/list_friends 已接线（2026-11-29 跨会话目标解析）——移入上面
+    // 「必须可用」断言；get_history 仍未实现。
+    for (const type of ['get_history']) {
       assert.equal(byType.get(type)?.enabled, false, `${type} 未实现，必须 enabled:false`);
     }
   });

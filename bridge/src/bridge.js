@@ -1706,7 +1706,13 @@ async function main() {
       // 可用性以共享动作层的实现覆盖 + configFlag 为准：清单里有、实现没有的动作
       // 一律 enabled:false，网关与 UI 都不会注册成「必然失败的工具」。
       enabledOf: (entry) => (actionLayer ? actionLayer.isEnabled(entry?.type) : false),
-      sendText: async ({ key, text: message }) => {
+      sendText: async ({ key, text: message, payload }) => {
+        // owner 闸（2026-11-29）：内置 send_text/reply 分发透传 payload，跨会话
+        // fromKey 在此校验（send-message 路由的闸在路由层）。
+        if (payload?.fromKey) {
+          const deny = assertCrossFromOwner(payload.fromKey);
+          if (deny) return { ok: false, error: { code: 'E_FORBIDDEN', message: deny } };
+        }
         await sendToQQ(key, message);
         // sendToQQ 把发送失败吞进 lastSendFailed（不抛），回执必须如实反映。
         return lastSendSucceeded(key) ? { ok: true } : { ok: false, error: { code: 'E_PLATFORM', message: `send failed (${key})` } };
@@ -1881,6 +1887,21 @@ async function main() {
     const m = /^(group|private):(\d+)$/.exec(key);
     if (!m) return false;
     return allowed(m[1], Number(m[2]), cfg);
+  }
+
+  /**
+   * 跨会话传话的发起者校验（2026-11-30，owner 私聊闸）：用户语义——跨会话
+   * 发送/目标列表是 ownerQQ 的最高权限工具，且**只在 owner 的私聊里响应**，
+   * 群里一律不做（2026-11-29 的「最近发言者」近似校验随之退役：私聊会话 id
+   * 就是发起者本人，精确无误拒）。
+   * @returns {null | string} null=通过；string=拒绝原因
+   */
+  function assertCrossFromOwner(fromKey) {
+    const owner = String(cfg.ownerQQ ?? '').trim();
+    if (!owner) return '未配置 ownerQQ，跨会话传话不可用';
+    return String(fromKey ?? '').trim() === `private:${owner}`
+      ? null
+      : '跨会话传话只在管理员（ownerQQ）的私聊里可用';
   }
 
 
@@ -3258,6 +3279,13 @@ async function main() {
             sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403);
             return;
           }
+          // 跨会话传话 owner 闸（2026-11-30）：body.fromKey 是发起会话（网关跨
+          // 会话 key 投递时附带）——发起者必须是 ownerQQ 的私聊。会话内普通
+          // 连发无 fromKey，不受影响。
+          if (body.fromKey) {
+            const burstDeny = assertCrossFromOwner(body.fromKey);
+            if (burstDeny) { sendJson({ ok: false, error: burstDeny }, 403); return; }
+          }
           const sendCfg = cfg.socialV2?.send ?? {};
           const maxMsgs = Math.max(1, Number(sendCfg.burstMaxMessages) || 8);
           const maxChars = Math.max(1, Number(sendCfg.maxMessageChars) || 500);
@@ -3379,6 +3407,13 @@ async function main() {
           if (kind === 'private' && atUserId) {
             sendJson({ ok: false, error: '私聊不需要 @' }, 400);
             return;
+          }
+          // 跨会话传话 owner 闸（2026-11-29）：body.fromKey 是发起会话（网关
+          // 跨会话 key 投递时附带）——发起者必须是 ownerQQ。会话内普通发送
+          // 无 fromKey，不受影响。
+          if (body.fromKey) {
+            const deny = assertCrossFromOwner(body.fromKey);
+            if (deny) { sendJson({ ok: false, error: deny }, 403); return; }
           }
           if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '' && !/^-?[1-9]\d*$/.test(String(replyToMessageId).trim())) {
             sendJson({ ok: false, error: 'replyToMessageId 必须是非零整数（消息 id 可能为负数）' }, 400);
@@ -4417,6 +4452,59 @@ async function main() {
           } catch (error) {
             log(`群成员查询失败 ${key}: ${error?.message ?? error}`);
             sendJson({ ok: false, error: `获取群成员失败：${error?.message ?? error}` }, 500);
+          }
+          return;
+        }
+        // 跨会话目标解析（2026-11-29 跨会话主动发送配套）：AI 在白名单会话里被
+        // 要求「给某群/某人发消息」时，先查列表拿到 key（group:群号 / private:QQ号），
+        // 再用 chat_qq_send_message 的 payload.key 跨会话投递——发送侧
+        // isSessionAllowed 会复核目标白名单，列表的 allowed 字段只是预览。
+        // 与群成员查询同款安全口径：agent token + 工具开关。
+        if (req.method === 'POST' && (url.pathname === '/api/socialV2/list-groups' || url.pathname === '/api/socialV2/list-friends')) {
+          const body = await readBody();
+          const isFriends = url.pathname === '/api/socialV2/list-friends';
+          // 列表查询没有特定目标会话，双通道鉴权：动作层合成请求带 x-console-token
+          //（dispatch 无 key 时不带 x-agent-token）；网关 MCP 直调带 x-agent-token
+          //（任意活跃二代会话令牌即可——agentTokenOk 的按 key 绑定不适用）。
+          const agentToken = String(req.headers['x-agent-token'] ?? '').trim();
+          const consoleOk = tokenEq(String(req.headers['x-console-token'] ?? ''), consoleToken);
+          const agentOk = agentToken && isLiveAgentToken(agentToken);
+          if (!consoleOk && !agentOk) { sendJson({ ok: false, error: '鉴权失败' }, 403); return; }
+          if (!v2ToolEnabled(isFriends ? 'listFriends' : 'listGroups')) {
+            sendJson({ ok: false, error: `工具未启用：chat_qq_${isFriends ? 'list_friends' : 'list_groups'}` }, 403);
+            return;
+          }
+          const apiName = isFriends ? 'get_friend_list' : 'get_group_list';
+          // owner 闸（2026-11-29）：目标列表与发送同权限——只有 ownerQQ 能解析
+          // 跨会话目标。body.fromKey 由网关注入发起会话（OWNER_GATED_ACTIONS）。
+          const listDeny = assertCrossFromOwner(body.fromKey);
+          if (listDeny) { sendJson({ ok: false, error: listDeny }, 403); return; }
+          try {
+            let response;
+            try {
+              response = await bot.request(apiName, {});
+            } catch (wsError) {
+              // WS 挂了不代表网关挂了，读接口走 HTTP 兜底（与群成员查询同款）。
+              response = await onebotHttpAction(apiName, {});
+            }
+            const payload = response && typeof response === 'object' && response.data !== undefined ? response.data : response;
+            const raw = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : null);
+            if (!raw) { sendJson({ ok: false, error: '网关返回的列表格式异常，已拒绝' }, 502); return; }
+            const items = raw.slice(0, 200).map((m) => {
+              const id = m?.user_id ?? m?.group_id;
+              const key = isFriends ? `private:${id}` : `group:${id}`;
+              return {
+                id: id != null ? String(id) : '',
+                key,
+                displayName: truncateText(String(m?.nickname ?? m?.group_name ?? m?.remark ?? ''), 40),
+                ...(isFriends && m?.remark ? { remark: truncateText(String(m.remark), 40) } : {}),
+                allowed: isSessionAllowed(key),
+              };
+            }).filter((m) => m.id);
+            sendJson({ ok: true, count: raw.length, returned: items.length, truncated: raw.length > items.length, items });
+          } catch (error) {
+            log(`${isFriends ? '好友' : '群'}列表查询失败: ${error?.message ?? error}`);
+            sendJson({ ok: false, error: `获取${isFriends ? '好友' : '群'}列表失败：${error?.message ?? error}` }, 500);
           }
           return;
         }
