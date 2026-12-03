@@ -57,7 +57,8 @@
             "type": [
               "string",
               "number"
-            ]
+            ],
+            "description": "要引用的消息 id（非零整数，可为负数）；必须是本会话内存在的消息，解析失败会报错"
           }
         }
       }
@@ -102,37 +103,43 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 20
+            "maxItems": 20,
+            "description": "要发送的文本；传数组即分句连发（句间按 gapMode/gapMs 停顿）"
           },
           "replyToMessageId": {
             "type": [
               "string",
               "number"
-            ]
+            ],
+            "description": "要引用的消息 id（非零整数，可为负数）；解析失败会报错"
           },
           "atUserId": {
             "type": [
               "string",
               "number"
-            ]
+            ],
+            "description": "要 @ 的群友 QQ 号（正整数，禁止 @all；私聊不可传）；@ 段插在首条消息最前面——被点名、回应某人、提醒某人时务必带上"
           },
           "gapMode": {
             "enum": [
               "auto",
               "fixed",
               "byLength"
-            ]
+            ],
+            "description": "分句间隔策略：auto=随机、fixed=按 gapMs 固定、byLength=按句长估算"
           },
           "gapMs": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "分句间隔毫秒（gapMode=fixed 时生效）"
           },
           "gaps": {
             "type": "array",
             "items": {
               "type": "number"
             },
-            "maxItems": 20
+            "maxItems": 20,
+            "description": "逐句指定间隔毫秒（比 gapMs 更细，len=句数-1）"
           },
           "key": {
             "type": "string",
@@ -260,7 +267,8 @@
             "type": [
               "string",
               "number"
-            ]
+            ],
+            "description": "群聊必填：要拍的群友 QQ 号（会验证是否本群成员）；私聊不传=拍对方。轻量提醒手段，勿连拍"
           }
         }
       }
@@ -279,25 +287,30 @@
             "enum": [
               "messages",
               "reply"
-            ]
+            ],
+            "description": "等什么：messages=等新消息、reply=等对方回复"
           },
           "timeoutMs": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 600000
+            "maximum": 600000,
+            "description": "等待上限毫秒（超时自动返回当前状态）；沉睡前观察必须一次等满建议时长，分多次短等不算观察"
           },
           "minNewMessages": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "至少收到几条新消息才唤醒"
           },
           "quietMs": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "静默毫秒数：连续这么久没有新消息即唤醒"
           },
           "key": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "跨会话目标（group:群号 / private:QQ号），不传=当前会话"
           }
         }
       }
@@ -315,16 +328,19 @@
         ],
         "properties": {
           "config": {
-            "type": "object"
+            "type": "object",
+            "description": "唤醒配置：{wake:{mode, triggers, sleepMinMs, sleepMaxMs, recommendedSleepMinMs, recommendedSleepMaxMs, recommendedProbability, preSleepWaitEnabled, recommendedDefaultInfinite, recommendedPoke, recommendedKeywords, batchWindowMs}, tools:{...}}——与现有配置增量合并；收尾沉睡前设置下一次唤醒"
           },
           "throughSeq": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "已读水位：设置唤醒的同时把未读推进到此序号"
           },
           "key": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "跨会话目标（group:群号 / private:QQ号），不传=当前会话"
           }
         }
       }
@@ -453,12 +469,14 @@
             "type": [
               "string",
               "number"
-            ]
+            ],
+            "description": "消息 id（非零整数，可为负数）；语音/图片消息用它查详情可拿到识别文本与媒体资产信息"
           },
           "key": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "跨会话目标（group:群号 / private:QQ号），不传=当前会话"
           }
         }
       }
@@ -649,15 +667,18 @@
               "maxLength": 500
             },
             "minItems": 1,
-            "maxItems": 5
+            "maxItems": 5,
+            "description": "要转达给用户的提问列表（1-5 条）——通知性质，不自动等待应答"
           },
           "eventId": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "关联的网关事件 id（把回答路由回对应等待）"
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "关联的 DSH 会话 id"
           }
         }
       }
@@ -676,23 +697,28 @@
           "toolName": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 100
+            "maxLength": 100,
+            "description": "等待审批的工具名"
           },
           "reason": {
             "type": "string",
-            "maxLength": 300
+            "maxLength": 300,
+            "description": "请求审批的原因说明（给用户看的）"
           },
           "callId": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "工具调用的 callId（审批回执路由依据）"
           },
           "eventId": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "关联的网关事件 id"
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "关联的 DSH 会话 id"
           }
         }
       }
@@ -727,18 +753,21 @@
             "type": [
               "string",
               "number"
-            ]
+            ],
+            "description": "要引用的消息 id（非零整数，可为负数）"
           },
           "atUserId": {
             "type": [
               "string",
               "number"
-            ]
+            ],
+            "description": "要 @ 的群友 QQ 号（正整数，禁止 @all；私聊不可传）"
           },
           "key": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "跨会话目标（group:群号 / private:QQ号），不传=当前会话"
           }
         }
       }
