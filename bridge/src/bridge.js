@@ -419,8 +419,16 @@ function loadConfig() {
         recommendedPoke: true,
         recommendedHint: '如果你要潜水，推荐先调用 chat_qq_wait(timeoutMs=300000) 完成一次沉睡前观察：5 分钟内没人说话就可以设置下一次唤醒并沉睡；若期间有人发新消息，先查看 newMessages，判断不需要你参与可直接沉睡，若参与了则下次想睡需再等观察窗口。潜水时长推荐 5~120 分钟，普通消息概率 0.05；@/名字/关键词/提问唤醒建议保持开启。需要等特定某人/某几人时，可额外设置 triggers.speakerIds。',
         batchWindowMs: 8000,
-        maxWakePerMinute: 1,
-        maxWakePerHour: 12
+        // 消息类唤醒配额（2026-12-05 提升 1/12 → 2/30）：12/hour 的实测事故——
+        // 每轮 AI 回复后还必然安排一次 replyCheck（30s 后检查新回复），与消息唤醒
+        // 1:1 伴随，混用同一配额池时每轮对话耗 2 格，12 只够 6 轮/小时，活跃私聊
+        // 直接把配额打满、后续消息全部被顺延（private:398102999 三条消息不回应）。
+        maxWakePerMinute: 2,
+        maxWakePerHour: 30,
+        // replyCheck 独立配额（不再挤占消息配额）：上限仅防异常循环刷 turn，
+        // 正常节奏（每轮回复 1 次）下 30/hour 不构成约束
+        maxCheckPerMinute: 2,
+        maxCheckPerHour: 30
       },
       send: {
         burstEnabled: true,
@@ -5734,6 +5742,10 @@ async function main() {
         agentToken: crypto.randomBytes(16).toString('hex'),
         bootstrapSent: false,
         wakeTimes: [],
+        // replyCheck 独立计数（与 wakeTimes 同生命周期，2026-12-05 配额分流）
+        replyCheckTimes: [],
+        // 限频重试队列（timer 类重试不再独占单例通道，消息唤醒不丢）
+        rateLimitRetryQueue: [],
         sendTimes: [],
         pendingWakeTimer: null,
         sleepTimer: null,
@@ -5807,6 +5819,8 @@ async function main() {
             agentToken,
             bootstrapSent: !!val.bootstrapSent,
             wakeTimes: Array.isArray(val.wakeTimes) ? val.wakeTimes : [],
+            replyCheckTimes: Array.isArray(val.replyCheckTimes) ? val.replyCheckTimes : [],
+            rateLimitRetryQueue: [], // 重试队列不持久化：加载即空，timer 本就置 null
             sendTimes: Array.isArray(val.sendTimes) ? val.sendTimes : [],
             pendingWakeTimer: null,
             sleepTimer: null,
@@ -5888,6 +5902,7 @@ async function main() {
           agentToken: st.agentToken,
           bootstrapSent: st.bootstrapSent,
           wakeTimes: st.wakeTimes.slice(-200),
+          replyCheckTimes: (st.replyCheckTimes || []).slice(-200),
           sendTimes: st.sendTimes.slice(-500),
           lastIncomingAt: st.lastIncomingAt || 0,
           preSleepWaitSatisfiedAt: st.preSleepWaitSatisfiedAt || 0,
@@ -7188,33 +7203,55 @@ async function main() {
     //     主动机会兜底（默认 30~90 分钟）才可能恢复；
     //   · @/提问被丢弃则要等下一条消息才可能再唤醒。
     // 重试仍然遵守限频（等到窗口腾出位置），只是把「这一枪」补回来。
+    // replyCheck 独立限流（2026-12-05）：它是每轮 AI 回复后必然安排的检查唤醒，
+    // 与消息唤醒 1:1 伴随——混用同一配额池时每轮对话耗 2 格，maxWakePerHour=12
+    // 实际只够 6 轮/小时（private:398102999 三条消息不回应的事故根源）。独立计数
+    // 后消息配额真正归消息，replyCheck 用独立上限防异常循环刷 turn。
     const now = Date.now();
-    const maxPerMinute = Number(cfg.socialV2?.wake?.maxWakePerMinute) || 0;
-    const maxPerHour = Number(cfg.socialV2?.wake?.maxWakePerHour) || 0;
-    const recentMinute = (st.wakeTimes || []).filter((t) => now - t < 60000).length;
-    const recentHour = (st.wakeTimes || []).filter((t) => now - t < 3600000).length;
+    const isReplyCheck = String(reason ?? '').split(':')[0] === 'replyCheck';
+    const minuteWindow = 60000;
+    const hourWindow = 3600000;
+    const maxPerMinute = isReplyCheck
+      ? (Number(cfg.socialV2?.wake?.maxCheckPerMinute) || 0)
+      : (Number(cfg.socialV2?.wake?.maxWakePerMinute) || 0);
+    const maxPerHour = isReplyCheck
+      ? (Number(cfg.socialV2?.wake?.maxCheckPerHour) || 0)
+      : (Number(cfg.socialV2?.wake?.maxWakePerHour) || 0);
+    const quota = isReplyCheck ? (st.replyCheckTimes ||= []) : (st.wakeTimes || []);
+    const recentMinute = quota.filter((t) => now - t < minuteWindow).length;
+    const recentHour = quota.filter((t) => now - t < hourWindow).length;
     if ((maxPerMinute > 0 && recentMinute >= maxPerMinute) || (maxPerHour > 0 && recentHour >= maxPerHour)) {
       let retryAfterMs = 0;
       if (maxPerMinute > 0 && recentMinute >= maxPerMinute) {
-        const times = (st.wakeTimes || []).filter((t) => now - t < 60000).sort((a, b) => a - b);
-        if (times.length) retryAfterMs = Math.max(retryAfterMs, 60000 - (now - times[0]) + 500);
+        const times = quota.filter((t) => now - t < minuteWindow).sort((a, b) => a - b);
+        if (times.length) retryAfterMs = Math.max(retryAfterMs, minuteWindow - (now - times[0]) + 500);
       }
       if (maxPerHour > 0 && recentHour >= maxPerHour) {
-        const times = (st.wakeTimes || []).filter((t) => now - t < 3600000).sort((a, b) => a - b);
-        if (times.length) retryAfterMs = Math.max(retryAfterMs, 3600000 - (now - times[0]) + 500);
+        const times = quota.filter((t) => now - t < hourWindow).sort((a, b) => a - b);
+        if (times.length) retryAfterMs = Math.max(retryAfterMs, hourWindow - (now - times[0]) + 500);
       }
       // 每次只等一小段（最长 60s）：小时级限频不会一次性睡满一小时而错过中途可用的窗口。
       const waitMs = Math.min(60000, Math.max(1000, Math.round(retryAfterMs) || 5000));
+      // 逐会话重试队列（2026-12-05）：旧实现是「单 reason 重试 + rateLimitRetryTimer
+      // 单例」——timer 被 replyCheck 的重试循环占用后（timer 类原因重试前豁免未读
+      // 检查，永不停止），后续消息类唤醒撞上「timer 已占用」分支直接 return，唤醒
+      // 静默丢失（同事故的第二根因）。改队列：全部原因排队，timer 到点逐个重发，
+      // sendWakePromptV2 自身仍会做 busy 暂存/限频判定。
+      if (!Array.isArray(st.rateLimitRetryQueue)) st.rateLimitRetryQueue = [];
+      if (!st.rateLimitRetryQueue.includes(reason)) st.rateLimitRetryQueue.push(reason);
       if (!st.rateLimitRetryTimer) {
         st.rateLimitRetryTimer = setTimeout(() => {
           st.rateLimitRetryTimer = null;
-          // 消息类原因在重试前再确认一次：等待窗口里消息可能已被别的回合处理掉，
-          // 没必要为一条已经处理过的消息再唤醒一次（定时器类原因与未读无关，不检查）。
-          if (!isTimerWakeReason(reason) && !(Array.isArray(st.unread) && st.unread.length > 0)) {
-            log(`限频重试前发现未读已清空，跳过 ${key}（${reason}）`);
-            return;
+          const queued = (st.rateLimitRetryQueue || []).splice(0);
+          for (const r of queued) {
+            // 消息类原因在重试前再确认一次：等待窗口里消息可能已被别的回合处理掉，
+            // 没必要为一条已经处理过的消息再唤醒一次（定时器类原因与未读无关，不检查）。
+            if (!isTimerWakeReason(r) && !(Array.isArray(st.unread) && st.unread.length > 0)) {
+              log(`限频重试前发现未读已清空，跳过 ${key}（${r}）`);
+              continue;
+            }
+            void sendWakePromptV2(key, r).catch((error) => log(`限频重试唤醒异常 ${key}:`, error?.message ?? error));
           }
-          void sendWakePromptV2(key, reason).catch((error) => log(`限频重试唤醒异常 ${key}:`, error?.message ?? error));
         }, waitMs);
         st.rateLimitRetryTimer.unref?.();
       }
@@ -7228,8 +7265,15 @@ async function main() {
     st.preSleepWaitAccumMs = 0;
     cancelReplyCheckV2(key); // 本次唤醒已接管，清理仍在排队的回复检查
     const wakeTime = now;
-    st.wakeTimes.push(wakeTime);
-    if (st.wakeTimes.length > 200) st.wakeTimes = st.wakeTimes.slice(-200);
+    // 记账分流：replyCheck 不占消息配额（独立计数见上方判定）。
+    if (isReplyCheck) {
+      st.replyCheckTimes ||= [];
+      st.replyCheckTimes.push(wakeTime);
+      if (st.replyCheckTimes.length > 200) st.replyCheckTimes = st.replyCheckTimes.slice(-200);
+    } else {
+      st.wakeTimes.push(wakeTime);
+      if (st.wakeTimes.length > 200) st.wakeTimes = st.wakeTimes.slice(-200);
+    }
     // 无论提前唤醒还是超时唤醒，都清理有限潜水定时器与 sleepUntil，避免状态残留/重复唤醒
     const prevSleepUntil = st.wakeConfig.sleepUntil;
     const hadFiniteSleep = !st.wakeConfig.infinite && !!prevSleepUntil && Number.isFinite(Date.parse(prevSleepUntil));
@@ -7244,8 +7288,10 @@ async function main() {
     saveSocialV2State();
     log(`唤醒 ${key}（${reason}）`);
     const rollbackWakeTime = () => {
-      const idx = st.wakeTimes.lastIndexOf(wakeTime);
-      if (idx >= 0) st.wakeTimes.splice(idx, 1);
+      // 与上方记账分流对称：replyCheck 回滚独立计数，不误删消息配额格子。
+      const bucket = isReplyCheck ? (st.replyCheckTimes || []) : st.wakeTimes;
+      const idx = bucket.lastIndexOf(wakeTime);
+      if (idx >= 0) bucket.splice(idx, 1);
       saveSocialV2State();
     };
     try {
@@ -7552,6 +7598,8 @@ async function main() {
       clearTimeout(st.rateLimitRetryTimer);
       st.rateLimitRetryTimer = null;
     }
+    // 重试队列一并清空：timer 已清，排队的 reason 没有触发源（与旧版单 reason 行为一致）。
+    if (Array.isArray(st.rateLimitRetryQueue)) st.rateLimitRetryQueue.length = 0;
     if (Array.isArray(st.pendingWakeReasons)) st.pendingWakeReasons.length = 0;
   }
 
