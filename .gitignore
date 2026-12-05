@@ -5,8 +5,12 @@ node_modules/
 # ── Monorepo 分层（2026-11-23，见 docs/plans/bridge-monorepo-plan.md）─────────
 # driver/ = SnowLuma vendor（闭源 @snowluma/runtime，EULA §5.4：不入库不重新分发）。
 # runtime 唯一副本在本目录；版本留存靠 C:\Backups\SnowLuma-full-*.zip 异盘快照。
-driver/
+# 注意：必须用 driver/* 而非 driver/ —— 目录级规则会吞掉整棵子树，
+# 使下方 ! 例外（README.md / vendor-packages/）全部失效（git 不重含被排除目录的子孙）。
+driver/*
 !/driver/README.md
+# QQ 9.9.33-52230 官方安装包归档（Git LFS，回滚用途）
+!/driver/vendor-packages/
 
 # Runtime state and local config (never publish)
 state/
